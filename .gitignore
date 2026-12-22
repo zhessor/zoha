@@ -8,6 +8,7 @@ kaggle/*.jsonl
 kaggle/train/
 *.log
 # local junk
+docs/superpowers/
 venv/
 .venv/
 __pycache__/
@@ -19,3 +20,9 @@ legacy/
 
 # Local business data and widget config
 widget_config.json
+
+# Your MCP tool servers (may hold keys); mcp_servers.example.json is the public one
+mcp_servers.json
+
+# Bundled helpers (installed by scripts/install_freefall.ps1, pinned in helpers/*.lock.json)
+.helpers/

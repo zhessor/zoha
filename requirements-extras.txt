@@ -1,0 +1,7 @@
+# Optional extras for Zoha:  pip install -r requirements-extras.txt   (Python 3.11 or newer)
+# Echo guard (zoha/echo.py): music, videos and her own voice are not mistaken for you. Windows.
+pyaec>=1.0.1,<2                 # SpeexDSP echo filter (MIT; SpeexDSP is BSD)
+pywebrtc-audio>=0.2.0,<0.3      # WebRTC echo canceller (Apache-2.0)
+PyAudioWPatch>=0.2.12.9,<0.3; sys_platform == "win32"   # hears what the speakers play (Apache-2.0)
+# Tools from MCP servers (zoha/mcp_tools.py)
+mcp>=2.4,<3                     # official MCP SDK (MIT)

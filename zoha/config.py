@@ -69,6 +69,7 @@ class Settings:
         default_factory=lambda: None if _i("AUDIO_DEVICE_INDEX", -1) < 0 else _i("AUDIO_DEVICE_INDEX", -1)
     )
     mic_gain: float = field(default_factory=lambda: _f("MIC_GAIN_BOOST", 1.5))
+    echo_guard: bool = field(default_factory=lambda: _b("ECHO_GUARD", True))   # needs requirements-extras.txt
     vad_threshold: float = field(default_factory=lambda: _f("VAD_THRESHOLD", 0.5))
     vad_end_silence_ms: int = field(default_factory=lambda: _i("VAD_END_SILENCE_MS", int(_f("VAD_PAUSE_THRESHOLD", 0.7) * 1000)))
     max_utterance_sec: float = field(default_factory=lambda: _f("VAD_PHRASE_TIME_LIMIT", 25.0))
@@ -84,7 +85,7 @@ class Settings:
     # Brain
     llm_provider: str = field(default_factory=lambda: _s("LLM_PROVIDER", "gemini").lower())
     gemini_api_key: str = field(default_factory=lambda: _s("GEMINI_API_KEY"))
-    gemini_model: str = field(default_factory=lambda: _s("GEMINI_MODEL", "gemini-2.5-flash"))
+    gemini_model: str = field(default_factory=lambda: _s("GEMINI_MODEL", "gemini-3.5-flash-lite"))
     llm_base_url: str = field(default_factory=lambda: _s("LLM_BASE_URL", "https://openrouter.ai/api/v1"))
     llm_api_key: str = field(default_factory=lambda: _s("LLM_API_KEY"))
     llm_model: str = field(default_factory=lambda: _s("LLM_MODEL", "openrouter/auto"))

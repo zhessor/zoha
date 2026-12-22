@@ -12,6 +12,7 @@ thread-safe); tools submit jobs to it and wait.
 from __future__ import annotations
 
 import concurrent.futures as cf
+import json
 import logging
 import os
 import queue
@@ -22,6 +23,7 @@ import time
 import urllib.parse
 from typing import Any, Callable, Optional
 
+from .browser_cursor import TYPE_LIMIT, Cursor
 from .config import DATA_DIR
 
 log = logging.getLogger("zoha.browser")
@@ -159,6 +161,7 @@ class Browser:
         self.ctx = None
         self.page = None
         self.used_channel = None
+        self.cursor = Cursor()
 
     # ── worker thread ────────────────────────────────────────────────
     def _run(self):
@@ -210,8 +213,8 @@ class Browser:
         if self._pw is None:
             self._pw = sync_playwright().start()
         PROFILE.mkdir(parents=True, exist_ok=True)
-        order = {"auto": ["msedge", "chrome", None], "msedge": ["msedge", None], "chrome": ["chrome", None],
-                 "chromium": [None]}.get(self.channel, ["msedge", "chrome", None])
+        order = {"auto": ["msedge", "chrome", None], "msedge": ["msedge", None], "chrome": ["chrome", None, "msedge"],
+                 "chromium": [None, "chrome", "msedge"]}.get(self.channel, ["msedge", "chrome", None])
         last = None
         headless = os.getenv("ZOHA_BROWSER_HEADLESS", "") == "1"
         for ch in order:
@@ -313,6 +316,31 @@ class Browser:
             raise BrowserError(f"No element matching '{text}'.")
         raise BrowserError("Give a ref number (from browser_read) or the element's visible text.")
 
+    def _title(self, url: str = "") -> str:
+        try:
+            return self.page.title().strip()[:80] or url
+        except Exception:
+            return url
+
+    def _type_into(self, loc, text: str, name: str = "") -> None:
+        """Type so the user can follow it; long text and fields that fight back are filled in one go."""
+        if self.cursor.go(self.page, loc, f"Typing in {name}" if name else "Typing") and len(text) <= TYPE_LIMIT and "\n" not in text:
+            try:
+                self.cursor.click(self.page, "Typing")
+                loc.click(timeout=3000)
+                loc.fill("", timeout=3000)
+                loc.press_sequentially(text, delay=min(45, 1800 // max(1, len(text))), timeout=8000)
+                if (loc.evaluate("e => 'value' in e ? e.value : e.innerText") or "").strip() == text.strip():
+                    return
+            except Exception as e:
+                log.debug("typing letter by letter failed: %s", str(e)[:120])
+        try:
+            loc.fill(text, timeout=6000)
+        except Exception:
+            loc.click()
+            self.page.keyboard.press("Control+A")
+            self.page.keyboard.type(text, delay=15)
+
     def _describe(self, loc) -> str:
         try:
             return (loc.get_attribute("aria-label") or loc.inner_text(timeout=1500) or loc.get_attribute("value") or "").strip()[:120]
@@ -335,7 +363,8 @@ class Browser:
             self.page.goto(url, wait_until="domcontentloaded", timeout=25000)
             self._settle()
             self.page.bring_to_front()
-            return self._snapshot()
+            self.cursor.show(self.page)
+            return f"Opened {self._title(url)}.\n" + self._snapshot()
 
         return self.call(job)
 
@@ -359,6 +388,8 @@ class Browser:
                 loc.scroll_into_view_if_needed(timeout=3000)
             except Exception:
                 pass
+            if self.cursor.go(self.page, loc, label):
+                self.cursor.click(self.page, label)
             loc.click(timeout=8000)
             # pump Playwright events briefly so a tab opened by this click is noticed
             for _ in range(8):
@@ -369,6 +400,7 @@ class Browser:
                     self.page.bring_to_front()
                     break
             self._settle()
+            self.cursor.show(self.page)
             return f"Clicked '{label}'.\n" + self._snapshot()
 
         return self.call(job)
@@ -379,15 +411,11 @@ class Browser:
             loc = self._loc(ref, field)
             if (loc.get_attribute("type") or "").lower() == "password":
                 return "STOPPED: that's a password field. Ask the user to type their password themselves."
-            try:
-                loc.fill(text, timeout=6000)
-            except Exception:
-                loc.click()
-                self.page.keyboard.press("Control+A")
-                self.page.keyboard.type(text, delay=15)
+            self._type_into(loc, text, (loc.get_attribute("aria-label") or loc.get_attribute("placeholder") or "").strip())
             if submit:
                 loc.press("Enter")
                 self._settle()
+            self.cursor.show(self.page)
             return f"Typed into the field{' and pressed Enter' if submit else ''}.\n" + self._snapshot()
 
         return self.call(job)
@@ -405,6 +433,7 @@ class Browser:
         def job():
             self._ensure()
             loc = self._loc(ref, None)
+            self.cursor.go(self.page, loc, f"Choosing {option}")
             try:
                 loc.select_option(label=option, timeout=5000)
             except Exception:
@@ -425,18 +454,28 @@ class Browser:
                 return f"Scrolled to '{found}'.\n" + self._snapshot()
             if pixels:
                 dy = abs(int(pixels)) * (-1 if direction == "up" else 1)
-                self.page.evaluate(f"() => window.scrollBy(0, {dy})")
+                self.page.evaluate(f"() => window.scrollBy({{top: {dy}, behavior: 'smooth'}})")
             elif direction == "top":
-                self.page.evaluate("() => window.scrollTo(0, 0)")
+                self.page.evaluate("() => window.scrollTo({top: 0, behavior: 'smooth'})")
             elif direction == "bottom":
-                self.page.evaluate("() => window.scrollTo(0, document.body.scrollHeight)")
+                self.page.evaluate("() => window.scrollTo({top: document.body.scrollHeight, behavior: 'smooth'})")
             else:
                 dy = 0.8 if direction == "down" else -0.8
-                self.page.evaluate(f"() => window.scrollBy(0, window.innerHeight * {dy})")
-            self.page.wait_for_timeout(500)
+                self.page.evaluate(f"() => window.scrollBy({{top: window.innerHeight * {dy}, behavior: 'smooth'}})")
+            self._scrolled()
             return f"Scrolled {direction}.\n" + self._snapshot()
 
         return self.call(job)
+
+    def _scrolled(self) -> None:
+        """Wait until a smooth scroll has stopped (2.5 s at most), so the numbers read next are right."""
+        last = None
+        for _ in range(17):
+            self.page.wait_for_timeout(150)
+            now = self.page.evaluate("() => Math.round(scrollY)")
+            if now == last:
+                return
+            last = now
 
     def open_result(self, n: int = 1) -> str:
         """Open the Nth real result on a search results page (Google/Bing/DuckDuckGo), skipping ads."""
@@ -450,8 +489,16 @@ class Browser:
             if i > len(links):
                 return f"Error: there are only {len(links)} results on this page."
             href, title = links[i - 1]["href"], links[i - 1]["title"]
+            try:
+                link = self.page.locator(f"a[href={json.dumps(href)}]").first
+                link.scroll_into_view_if_needed(timeout=1500)
+                if self.cursor.go(self.page, link, f"Opening {title}"):
+                    self.cursor.click(self.page, f"Opening {title}")
+            except Exception:
+                pass                    # only for show; the page is opened by its address either way
             self.page.goto(href, wait_until="domcontentloaded", timeout=25000)
             self._settle()
+            self.cursor.show(self.page)
             return f"Opened result {i}: {title}\n" + self._snapshot()
 
         return self.call(job)
@@ -664,10 +711,12 @@ class Browser:
                 }
                 document.documentElement.appendChild(box);
             }""")
+            self.cursor.hide(p, True)
             try:
                 img = p.screenshot(type="jpeg", quality=70, full_page=False)
             finally:
                 p.evaluate("() => { const b = document.getElementById('__zoha_marks'); if (b) b.remove(); }")
+                self.cursor.hide(p, False)
             return img, f"Tab: {p.title()} | {p.url}\n" + "\n".join(items)
 
         return self.call(job)

@@ -178,6 +178,8 @@ class ZohaEngine:
         T.CTX.schedule = self._schedule_threadsafe
         T.CTX.list_timers = self._list_timers
         T.CTX.cancel_timer = self._cancel_timer_threadsafe
+        T.CTX.announce = self._announce_threadsafe
+        T.CTX.screen = lambda kind, **data: self.emit("screen", kind=kind, **data)
         T.CTX.vision = self.brain.vision_fn() if self.s.llm_provider == "gemini" else None
         T.CTX.writer = self.brain.text_fn() if self.s.llm_provider == "gemini" else None
         self.player.on_level = lambda lv: self.emit("out_level", level=lv)
@@ -190,6 +192,9 @@ class ZohaEngine:
             self.emit("error", text="My own browser is off because Playwright isn't installed. Run: pip install playwright")
         else:
             log.info("Browser: Playwright available")
+        from . import mcp_tools
+
+        threading.Thread(target=mcp_tools.start, name="zoha-mcp-start", daemon=True).start()   # tool servers, if any are set up
         self.emit("info", text="Loading speech recognition…")
         try:
             from .stt import Transcriber
@@ -205,11 +210,14 @@ class ZohaEngine:
 
         if self.stt is not None:
             try:
+                from . import echo
+
                 self.hub = AudioHub(
                     self.s,
                     on_level=lambda lv: self.emit("mic_level", level=lv),
                     on_speech_start=lambda: self._call(self._on_speech_start),
                     on_utterance=lambda u: self._call(self._utt_q.put_nowait, u),
+                    echo=await asyncio.to_thread(echo.make, self.s),
                 )
                 self.hub.start()
             except Exception as e:
@@ -409,6 +417,12 @@ class ZohaEngine:
             browser_shutdown()
         except Exception:
             pass
+        try:
+            from . import mcp_tools
+
+            mcp_tools.stop()
+        except Exception:
+            pass
         for t in list(self.timers.values()):
             t["handle"].cancel()
         if self.hub:
@@ -452,6 +466,10 @@ class ZohaEngine:
             if wm or ctl == "stop":
                 log.info("Barge-in: %r", q.text)
                 self._interrupt(False)
+                if ctl == "stop" and not (wm and wm.command):   # a bare "stop" also ends a running screen task
+                    stopped = await asyncio.to_thread(_stop_screen_job)
+                    if stopped:
+                        asyncio.ensure_future(self._announce(stopped))
                 if wm and wm.command:
                     full = await self._accurate(utt, wm)
                     if full:
@@ -469,7 +487,8 @@ class ZohaEngine:
             text = tr.text
             log.info("Heard (awake, conf %.2f, %.2fs): %r", tr.confidence, time.time() - t0, text)
             self._heard = (text, tr.confidence)
-            if text and tr.confidence < 0.45 and len(text.split()) <= 4 and not intents.control(text):
+            words = len(text.split())
+            if text and (tr.confidence < 0.45 and words <= 4 or tr.confidence < 0.5 and words <= 1) and not intents.control(text):
                 # a mumbled fragment (e.g. the tail of something said to someone else) – don't act on it
                 log.info("Ignoring low-confidence fragment %r", text)
                 self.emit("hearing", active=False)
@@ -607,6 +626,9 @@ class ZohaEngine:
         try:
             ctl = intents.control(text)
             if ctl == "stop":
+                stopped = await asyncio.to_thread(_stop_screen_job)
+                if stopped:
+                    return await self._say_simple(stopped, text, store=False, follow=False)
                 self.player.play(CHIME_DONE, 24000)
                 self.awake_until = 0
                 self._set_state("STANDBY")
@@ -624,6 +646,10 @@ class ZohaEngine:
                        else "Okay, I'll keep listening for a few seconds after I answer.")
                 await self._say_simple(msg, text, store=False, follow=False)
                 return
+            if ctl == "noscreen":
+                from . import screen_consent
+
+                return await self._say_simple(await asyncio.to_thread(screen_consent.withdraw), text, store=False, follow=False)
             if ctl == "sleep":
                 self.awake_until = 0
                 await self._say_simple("Okay. Say my name when you need me.", text, store=False, follow=False)
@@ -671,6 +697,12 @@ class ZohaEngine:
                 if T.YES_RX.match(text):
                     return await self._say_simple(_spoken(await self._run_tool("power", {"action": pending, "confirmed": True})), text)
                 T._POWER_PENDING.clear()
+            # 0c) "on my screen, …" goes straight to the screen agent. Left to the AI, it often picks its open_app /
+            #     type_text shortcuts instead. The agent only plans here; its question is spoken word for word.
+            task = _screen_task_for(text)
+            if task:
+                T.CTX.screen_request = task      # from the user's own mouth, not an idea of the AI's
+                return await self._say_simple(_spoken(await self._run_tool("screen_task", {"task": task})), text)
             # 1) plain commands → understood and executed instantly, no LLM
             handled = await self._run_commands(text)
             if handled:
@@ -760,7 +792,6 @@ class ZohaEngine:
     async def _run_commands(self, text: str) -> bool:
         """Execute what the command parser understood. Returns True if the turn is fully handled."""
         from . import nlu
-
         if not self.s.use_parser and self.s.llm_ready() and not (self.s.llm_provider == "local" and not self.local_ready):
             return False  # AI-only mode (USE_PARSER=false): the brain handles everything
         acts = nlu.parse(text, await asyncio.to_thread(self._nlu_ctx))
@@ -812,6 +843,21 @@ class ZohaEngine:
             self._set_state("LISTENING")
         else:
             self._set_state("MUTED" if self.muted else "STANDBY")
+
+    # ── speaking without being asked (a background screen task's question or result) ──────────
+    def _announce_threadsafe(self, text: str) -> None:
+        if self.loop and self.loop.is_running():
+            asyncio.run_coroutine_threadsafe(self._announce(text), self.loop)
+
+    async def _announce(self, text: str):
+        while self._busy():
+            await asyncio.sleep(0.3)
+        self.emit("reply_start")
+        self.emit("reply_delta", text=text)
+        self.emit("reply_end", text=text)
+        self._set_state("SPEAKING")
+        await self.speaker.speak(text)
+        self._after_speaking(True)   # keep listening briefly, so "yes" / "no" works without the wake word
 
     # ── timers ─────────────────────────────────────────────────────────
     def _schedule_threadsafe(self, delay: float, label: str, kind: str) -> str:
@@ -886,13 +932,31 @@ class ZohaEngine:
         self._call(_c)
 
 
+def _screen_task_for(text: str) -> Optional[str]:
+    """The task if `text` explicitly asks for work on the screen and the screen agent is switched on, else None."""
+    from . import freefall_bridge
+
+    return intents.screen_request(text) if "screen_task" in T.REGISTRY and freefall_bridge.enabled() else None
+
+
+def _stop_screen_job():
+    """Stop a running live screen task (plugins/screen_task.py). Returns what to say, or None if none was running."""
+    try:
+        from . import freefall_bridge
+
+        return freefall_bridge.stop_job()
+    except Exception:  # noqa: BLE001 - "stop" must always work
+        log.exception("stopping the screen task failed")
+        return None
+
+
 def _spoken(result: str) -> str:
     """Turn a tool result into a short spoken confirmation."""
     r = result.strip().splitlines()[0]
-    m = re.search(r"NOT DONE YET\. Ask the user exactly: '(.+?)'", r)
+    m = re.search(r"NOT DONE YET\. Ask the user exactly: '(.+?)'(?!\w)", r)   # (?!\w): not the apostrophe in "I'd"
     if m:  # power needs a yes – say the question, not the instruction meant for the AI
         return m.group(1)
-    r = r.replace("Opened https://", "Opened ").replace("'", "")
+    r = re.sub(r"(?<!\w)'|'(?!\w)", "", r.replace("Opened https://", "Opened "))   # quotes go, "I'll" stays
     if len(r) > 320:
         cut = r.rfind(". ", 0, 320)
         r = r[: cut + 1] if cut > 80 else r[:317] + "…"

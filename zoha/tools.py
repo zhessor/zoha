@@ -85,6 +85,10 @@ class ToolContext:
     writer = None  # callable(prompt) -> str: plain text from the active brain (no tools), for write_file
     last_file = None   # the page/file Zoha wrote or improved most recently ("improve it", "open it")
     last_listing = []  # numbered results of the last find_files ("open number 3")
+    # say something without being asked (a background job's question or result); the engine replaces this
+    announce = staticmethod(lambda text: log.info("announce (no engine): %s", text))
+    screen = staticmethod(lambda kind, **data: None)   # what the screen agent is doing now, for the on-screen orb
+    screen_request = None      # the task the user themself asked for with "on my screen, …" (set by the engine, used once)
 
 
 CTX = ToolContext()
@@ -298,6 +302,10 @@ def _window_matching(words: List[str]) -> Optional[str]:
       "Open app", "🚀", name=("string", "Application name as the user said it", True))
 def open_app(name: str) -> str:
     q = name.strip().lower()
+    if own_browser() and q in ("chrome", "google chrome", "chromium", "browser", "the browser", "web browser"):
+        page = _show("https://www.google.com")
+        if page:
+            return page
     hit = APPS.find(q)
     if hit and WIN:
         display, aid = hit
@@ -375,6 +383,22 @@ def close_app(name: str) -> str:
     return f"Error: {name} doesn't seem to be running."
 
 
+def own_browser() -> bool:
+    """USE_OWN_BROWSER=true: websites open in the browser Zoha can operate, not in the user's everyday one."""
+    return os.getenv("USE_OWN_BROWSER", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _show(url: str) -> str:
+    """Open a page for the user. Returns the page she can now work on, or '' when it went to the normal browser."""
+    if own_browser():
+        try:
+            return _br().open(url)
+        except Exception as e:  # noqa: BLE001 - showing the page matters more than where
+            log.warning("own browser unavailable, using the normal one: %s", str(e)[:200])
+    webbrowser.open(url)
+    return ""
+
+
 @tool("open_website", "Open a website or URL in the default browser. Use for named sites (YouTube, GitHub, Gmail, Zhessor) or any domain.",
       "Open website", "🌐", site=("string", "Site name or URL/domain", True))
 def open_website(site: str) -> str:
@@ -388,15 +412,13 @@ def open_website(site: str) -> str:
         url = "https://" + s
     else:
         url = "https://www.google.com/search?btnI=1&q=" + urllib.parse.quote_plus(s)
-    webbrowser.open(url)
-    return f"Opened {url}."
+    return _show(url) or f"Opened {url}."
 
 
 @tool("web_search", "Open a Google search in the browser for the user to look at.", "Google search", "🔎",
       query=("string", "Search query", True))
 def web_search(query: str) -> str:
-    webbrowser.open("https://www.google.com/search?q=" + urllib.parse.quote_plus(query))
-    return f"Opened Google results for '{query}'."
+    return _show("https://www.google.com/search?q=" + urllib.parse.quote_plus(query)) or f"Opened Google results for '{query}'."
 
 
 def _strip_html(s: str) -> str:
@@ -467,7 +489,9 @@ def play_youtube(query: str, where: str = "default") -> str:
         ids = re.findall(r'"videoId":"([A-Za-z0-9_-]{11})"', html)
         if ids:
             url = f"https://www.youtube.com/watch?v={ids[0]}"
-            if where != "browser" and where != "default_forced":
+            if own_browser():
+                where = "browser"
+            elif where != "browser" and where != "default_forced":
                 try:
                     from .browser import _BROWSER
 
@@ -482,8 +506,7 @@ def play_youtube(query: str, where: str = "default") -> str:
             return f"Playing '{query}' on YouTube."
     except Exception as e:
         log.warning("YouTube lookup failed: %s", e)
-    webbrowser.open("https://www.youtube.com/results?search_query=" + urllib.parse.quote_plus(query))
-    return f"Opened YouTube results for '{query}'."
+    return _show("https://www.youtube.com/results?search_query=" + urllib.parse.quote_plus(query)) or f"Opened YouTube results for '{query}'."
 
 
 @tool("play_spotify", "Open a search in the Spotify desktop app (use play_youtube when the user just says play a song).", "Spotify", "🎧",
@@ -683,7 +706,9 @@ WMO = {0: "clear sky", 1: "mainly clear", 2: "partly cloudy", 3: "overcast", 45:
 @tool("get_weather", "Current weather and today's/tomorrow's forecast for a city (default: the user's home city).", "Weather", "⛅",
       city=("string", "City name (optional)", False), day=("string", "today or tomorrow", False, ["today", "tomorrow"]))
 def get_weather(city: Optional[str] = None, day: Optional[str] = "today") -> str:
-    city = city or (CTX.settings.home_city if CTX.settings else "Mumbai")
+    city = (city or "").strip() or (CTX.settings.home_city if CTX.settings else "Mumbai")
+    if not city:
+        return "Error: I don't know your city yet. Tell me the city, or set your home city in Settings."
     g = json.loads(_http_get("https://geocoding-api.open-meteo.com/v1/search?count=1&name=" + urllib.parse.quote(city)))
     if not g.get("results"):
         return f"Error: couldn't find a place called {city}."
@@ -937,6 +962,9 @@ def read_notes(count: int = 5) -> str:
 # ──────────────────────────────────────────────────────────────────────────────
 # Keyboard & clipboard
 # ──────────────────────────────────────────────────────────────────────────────
+PRIVATE_FILE = re.compile(r"\.env\b|\.pem\b|\.key\b|\bid_rsa\b|\bcredentials\.json\b", re.I)
+
+
 @tool("type_text", "Type a SHORT piece of text (a line or two) into the window in front, like dictation. "
       "Never use it for code, letters, documents or anything long – use write_file for those.", "Type text", "⌨",
       text=("string", "Exact text to type (short)", True))
@@ -949,6 +977,9 @@ def type_text(text: str) -> str:
     target = _focus_target()
     if not target:
         return "Error: no window to type into (only Zoha's own window is open). Open the app first."
+    if PRIVATE_FILE.search(target):   # Notepad reopens old tabs: "open Notepad and type hello" once landed in .env
+        return (f"Error: {target} has a private settings file open, so I didn't type anything. Ask the user to switch to "
+                "another tab or window first.")
     time.sleep(0.3)
     if not _foreground_is_other():
         return "Error: couldn't bring the target window to the front, so I didn't type anything."
@@ -1935,7 +1966,7 @@ def _fmt_dur(sec: float) -> str:
 
 
 def schemas() -> List[Dict[str, Any]]:
-    return [{"name": t.name, "description": t.description, "parameters": t.parameters} for t in REGISTRY.values()]
+    return [{"name": t.name, "description": t.description, "parameters": t.parameters} for t in list(REGISTRY.values())]   # list(): MCP tools can arrive meanwhile
 
 
 # ──────────────────────────────────────────────────────────────────────────────

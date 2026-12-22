@@ -27,13 +27,14 @@ function Read-Accounts {
 }
 
 if ($Setup -or -not (Test-Path $cfg)) {
-    $accounts = Read-Accounts
+    $accounts = @(Read-Accounts)      # @(): PowerShell 5.1 hands back a single account without a Count
     if ($accounts.Count -lt 1) { throw "No accounts entered." }
     ConvertTo-Json -InputObject @($accounts) | Set-Content -Path $cfg -Encoding UTF8
     Write-Host "Saved to $cfg"
     if ($Setup -and -not $m) { return }
 }
-$accounts = @(Get-Content $cfg -Raw | ConvertFrom-Json)
+$saved = Get-Content $cfg -Raw | ConvertFrom-Json      # two steps: PowerShell 5.1 would nest the list otherwise
+$accounts = @($saved)
 
 Write-Host "`nPush as:"
 for ($i = 0; $i -lt $accounts.Count; $i++) { Write-Host ("  {0}) {1} ({2})" -f ($i + 1), $accounts[$i].label, $accounts[$i].user) }

@@ -7,4 +7,8 @@ This project includes third-party material under its own licenses:
 - templates/*: Start Bootstrap templates, MIT License (each folder has its LICENSE.txt).
 - three.js (loaded from a CDN by generated pages): MIT License.
 - Qwen3.5 base models (used through Ollama, not bundled): Apache License 2.0.
+- Freefall (https://github.com/walidboulanouar/freefall): MIT License, Copyright (c) 2026 Freefall contributors.
+  Installed separately by scripts/install_freefall.ps1, not copied into this repo. License text: helpers/freefall/LICENSE.
+- Optional extras, installed by pip and not copied into this repo (requirements-extras.txt): pyaec (MIT; includes SpeexDSP, BSD),
+  pywebrtc-audio (Apache-2.0; includes WebRTC, BSD), PyAudioWPatch (Apache-2.0) and the MCP Python SDK (MIT).
 - Fonts in assets/fonts: see the license file next to each font.

@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "documents": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:\\Users\\YOU\\Documents"],
+      "tools": ["read_text_file", "write_file", "search_files", "list_directory"]
+    },
+    "example-with-a-key": {
+      "disabled": true,
+      "url": "https://example.com/mcp?key=${EXAMPLE_KEY}",
+      "ask": "always"
+    }
+  }
+}

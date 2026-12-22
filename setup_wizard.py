@@ -46,7 +46,7 @@ def main() -> None:
     if provider == "gemini":
         print("Free key: https://aistudio.google.com/apikey")
         vals["GEMINI_API_KEY"] = getpass.getpass("Gemini API key (hidden): ").strip()
-        vals["GEMINI_MODEL"] = ask("Model", "gemini-2.5-flash")
+        vals["GEMINI_MODEL"] = ask("Model", "gemini-3.5-flash-lite")
     elif provider == "openai":
         vals["LLM_BASE_URL"] = ask("Base URL", "https://openrouter.ai/api/v1")
         vals["LLM_API_KEY"] = getpass.getpass("API key (hidden, blank for none): ").strip()

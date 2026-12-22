@@ -205,8 +205,9 @@ class AudioHub:
       on_level(float 0..1), on_speech_start(), on_utterance(Utterance)
     """
 
-    def __init__(self, settings, on_level=None, on_speech_start=None, on_utterance=None):
+    def __init__(self, settings, on_level=None, on_speech_start=None, on_utterance=None, echo=None):
         self.s = settings
+        self.echo = echo    # zoha/echo.py: takes the speaker sound out of the mic (optional)
         self.on_level = on_level or (lambda lv: None)
         self.on_speech_start = on_speech_start or (lambda: None)
         self.on_utterance = on_utterance or (lambda u: None)
@@ -270,6 +271,8 @@ class AudioHub:
     def shutdown(self):
         self._run = False
         self.stop()
+        if self.echo:
+            self.echo.stop()
 
     def set_device(self, index: Optional[int]):
         was_open = self._stream is not None
@@ -306,6 +309,15 @@ class AudioHub:
                 continue
             if len(frame) != FRAME:
                 continue
+            if self.echo:
+                try:
+                    frame = self.echo.clean(frame)
+                except Exception as e:  # noqa: BLE001 - never lose the mic because of the filter
+                    log.error("Echo guard stopped: %s", e)
+                    guard, self.echo = self.echo, None
+                    guard.stop()
+                if frame is None:       # the first moments are held back until the speaker sound is known
+                    continue
             frame = np.clip(frame * self.gain, -1.0, 1.0)
             rms = float(np.sqrt(np.mean(frame ** 2)))
             level = min(1.0, (20 * math.log10(rms + 1e-6) + 60) / 50)  # -60 dB..-10 dB → 0..1
@@ -321,6 +333,9 @@ class AudioHub:
             if event == "start":
                 self.on_speech_start()
             elif event == "end":
+                if self.echo and not self.echo.was_you(len(payload.audio) // FRAME + self.segmenter.end_frames):
+                    log.debug("ignored %.1fs that only came from the speakers", payload.seconds)
+                    continue
                 self.on_utterance(payload)
 
 

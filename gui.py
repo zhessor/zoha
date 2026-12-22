@@ -23,6 +23,8 @@ from zoha.logsetup import setup_logging
 
 from zoha.ui.widgets import Backdrop, Bridge, Conversation, Dot, EmptyState, SystemLine, ToolLine, UserLine, ZohaReply, _esc
 from zoha.ui.theme import CORAL, FAINT, LINE, MINT, MUTED, STATE_COPY, STYLE, TEAL, TEXT, line_icon, load_fonts, make_icon, serif_font, ui_font
+from zoha.ui.data_card import DataCard
+from zoha.ui.screen_orb import ScreenOrb
 from zoha.ui.settings_dialog import SettingsDialog
 
 
@@ -54,6 +56,8 @@ class MainWindow(QMainWindow):
 
         from zoha.engine import ZohaEngine
 
+        self.screen_orb = ScreenOrb()
+        self.data_card = DataCard()
         self.bridge = Bridge()
         self.bridge.event.connect(self._on_event)
         self.engine = ZohaEngine(self.settings, self.bridge)
@@ -506,6 +510,7 @@ class MainWindow(QMainWindow):
     def _on_event(self, ev: str, d: dict):
         if ev == "state":
             self._apply_state(d["state"])
+            self.data_card.set_speaking(d["state"] in ("THINKING", "SPEAKING"))
         elif ev == "mic_level":
             self.orb.mic = self.mini_orb.mic = d["level"]
         elif ev == "out_level":
@@ -540,6 +545,7 @@ class MainWindow(QMainWindow):
             rows = self.tool_rows.get(d["name"]) or []
             if rows:
                 rows.pop(0).finish(d.get("result", ""), d.get("ok", True))
+            self.data_card.show_result(d["name"], d.get("result", ""))
         elif ev == "info":
             self.conv.add(SystemLine(d["text"]))
         elif ev == "error":
@@ -559,12 +565,16 @@ class MainWindow(QMainWindow):
                                        else "Answered by Gemini")
         elif ev == "timers":
             self._render_timers(d.get("items", []))
+            self.data_card.set_timers(d.get("items", []))
         elif ev == "timer":
             self._show()
             if self.tray:
                 self.tray.showMessage("Zoha", ("Timer done: " if d["kind"] == "timer" else "Reminder: ") + d["label"], make_icon(), 8000)
         elif ev == "interrupted":
             self.reply = None
+        elif ev == "screen":
+            self.data_card.dismiss()      # it must not cover what the screen agent is looking at
+            self.screen_orb.show_event(d["kind"], d.get("label", ""), d.get("x"), d.get("y"))
         elif ev == "exit":
             self._quit()
 

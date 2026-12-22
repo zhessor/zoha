@@ -30,6 +30,9 @@ if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) {
     if ($answer -match "^[yY]") { & $py -m pip install -r requirements-gpu.txt }
 }
 
+$answer = Read-Host "Install the optional extras (ignores music from your speakers, adds MCP tools)? (y/n)"
+if ($answer -match "^[yY]") { & $py -m pip install -r requirements-extras.txt }
+
 if (-not (Test-Path ".\.env")) {
     & $py setup_wizard.py
 } else {

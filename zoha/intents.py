@@ -16,6 +16,8 @@ END = r"[\s.!?]*$"
 
 CONTROL = [
     (P(r"^(stop|cancel|never ?mind|nevermind|shut up|be quiet|quiet|silence|that'?s all|nothing)" + END), "stop"),
+    (P(r"^(?:(?:stop|do ?n[o']?t|don't|quit) (?:sharing|share|looking at|look at|watching|watch|seeing|see|sending|send) (?:my |the )?screen"
+       r"|(?:stop|quit|turn off|disable) (?:my |the )?screen ?sharing)(?: any ?more| again| now)?" + END), "noscreen"),
     (P(r"^(clear|reset|wipe) (the )?(context|conversation|chat|memory|history)" + END), "clear"),
     (P(r"^(forget (everything|the conversation)|start over|new (chat|conversation))" + END), "clear"),
     (P(r"^(?:(?:ok(?:ay)?|alright|fine|so|thanks?|thank you|cool|great)[,. ]+)*(?:(?:that'?s|that is) (?:all|it|enough)(?: for(?: (?:today|now|tonight))?)?[,. ]*)?"
@@ -112,6 +114,22 @@ def control(text: str) -> Optional[str]:
         if rx.match(t):
             return name
     return None
+
+
+SCREEN_PLACE = re.compile(r"\b(?:on|over|in|across|from) (?:my|the|this) screen\b(?! ?(?:shot|sharing))|\bscreen task\b", re.I)
+SCREEN_VERB = re.compile(r"\b(?:open|type|write|enter|click|press|select|close|drag|scroll|rename|sort|fill|change|find|switch|move|copy|"
+                         r"paste|create|delete|save|do|go to|use)\b|\bscreen task\b", re.I)
+SCREEN_NOT = re.compile(r"^(?:what|which|who|where|why|how|is|are|read|describe|tell|summari[sz]e|explain)\b|\b(?:web ?site|landing page|web ?page)\b", re.I)
+
+
+def screen_request(text: str) -> Optional[str]:
+    """The task, when the user explicitly asks for work ON THEIR SCREEN: "on my screen, open Notepad and type hello"
+    → "open Notepad and type hello". None otherwise; questions about the screen and website building don't count."""
+    t = _clean(text)
+    if not SCREEN_PLACE.search(t) or not SCREEN_VERB.search(t) or SCREEN_NOT.search(t):
+        return None
+    task = _clean(re.sub(r"\s+", " ", SCREEN_PLACE.sub(" ", t)).strip(" ,.:;-"))
+    return task if SCREEN_VERB.search(task) else None
 
 
 BROWSER_PHRASE = re.compile(

@@ -91,7 +91,7 @@ class WakeMatcher:
                 return WakeResult(word, _rest(text, i + n), "only" if not rest else "start")
             # END: "..., Zoha"
             if len(toks) > n and hit(toks[-n:]):
-                if toks[-n] in RISKY:
+                if toks[-n] in RISKY or toks[-n - 1] in ("for", "about", "of", "called", "named"):   # "search for Zoha"
                     continue
                 cmd = " ".join(_orig_tokens(text)[: len(toks) - n])
                 return WakeResult(word, cmd.strip(" ,.!?"), "end")

@@ -1,18 +1,19 @@
 """Guards for an open-source repo: no secrets, no personal data, no leftovers from the old name."""
+import os
 import pathlib
 import re
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TEXT = {".py", ".md", ".txt", ".example", ".ipynb", ".json", ".toml", ".yml", ".yaml", ".ps1"}
-SKIP_DIRS = {".git", "venv", ".venv", "__pycache__", "templates", "data", "models", "node_modules", ".pytest_cache"}
+SKIP_DIRS = {".git", "venv", ".venv", "__pycache__", "templates", "data", "models", "node_modules", ".pytest_cache", ".helpers"}
 
 
 def _files():
-    for p in ROOT.rglob("*"):
-        if not p.is_file() or set(p.relative_to(ROOT).parts) & SKIP_DIRS:
-            continue
-        if p.suffix.lower() in TEXT or p.name in (".env.example", ".gitignore"):
-            yield p
+    for folder, dirs, names in os.walk(ROOT):
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS]      # never walk into venvs and other big folders
+        for p in (pathlib.Path(folder) / n for n in names):
+            if p.suffix.lower() in TEXT or p.name in (".env.example", ".gitignore"):
+                yield p
 
 
 def _grep(rx):
@@ -50,3 +51,14 @@ def test_no_personal_paths_or_names():
 
 def test_no_env_file_is_committed():
     assert not (ROOT / ".env").exists() or ".env" in (ROOT / ".gitignore").read_text(encoding="utf-8")
+
+
+def test_freefall_is_credited():
+    """MIT asks for the copyright line and license text; the README says plainly what the screen agent is built on."""
+    url = "github.com/walidboulanouar/freefall"
+    lic = (ROOT / "helpers" / "freefall" / "LICENSE").read_text(encoding="utf-8")
+    assert lic.startswith("MIT License") and "Copyright (c) 2026 Freefall contributors" in lic and 'PROVIDED "AS IS"' in lic
+    notice = (ROOT / "NOTICE").read_text(encoding="utf-8")
+    assert url in notice and "Copyright (c) 2026 Freefall contributors" in notice
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert url in readme and "built on" in readme.lower()

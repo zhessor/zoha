@@ -35,6 +35,17 @@ powershell -ExecutionPolicy Bypass -File setup.ps1   # makes the venv, installs 
 Prefer to do it by hand? `python -m venv venv`, activate it, `pip install -r requirements.txt` (add `-r requirements-gpu.txt`
 for an NVIDIA GPU), `python setup_wizard.py`, then `python diagnostics.py --mic` to check your mic, GPU, brain and voice.
 
+### Updating
+
+Quit Zoha from her tray icon, then:
+
+```powershell
+git pull                                             # only needed once, when coming from 0.1.0
+powershell -ExecutionPolicy Bypass -File update.ps1  # new code and packages; keeps your settings, data and plugins
+```
+
+Downloaded the ZIP, or something went wrong? See [docs/updating.md](docs/updating.md). What's new: [CHANGELOG.md](CHANGELOG.md).
+
 ### Choosing a brain
 
 | Option | Good for | Set in `.env` |
@@ -63,6 +74,13 @@ multi-step tasks and writing. `python bakeoff.py` scores the models you have on 
   Bootstrap templates, optional three.js 3D, motion, and SEO basics. Every page is checked in a headless browser and
   repaired automatically. "Improve it" upgrades the page she just made.
 - **Her own browser (Playwright):** shopping research, reading pages, filling forms. She asks before submitting anything.
+- **Watch her work:** in her own browser a cursor glides, clicks and types. `USE_OWN_BROWSER=true` sends every website there.
+- **Data card:** weather, PC stats, news, live timers and files slide in as a small window while she answers.
+- **Hears you over music (optional, experimental):** takes what your speakers play out of the mic, so a song or video is less often mistaken for you.
+- **Ready-made tools (optional):** connect [MCP](https://modelcontextprotocol.io) servers in `mcp_servers.json`; anything that changes something
+  needs your yes. Both need `pip install -r requirements-extras.txt` ([how](docs/plugins.md)).
+- **Your screen (off by default):** "on my screen, open Notepad and type hello". She plans first, reads the plan out and acts
+  only after your **yes**; risky steps each ask again. Built on [Freefall](https://github.com/walidboulanouar/freefall).
 - **Memory:** "remember that …" / "forget …". Stored locally in `data/memory.json`.
 - **Typing and clipboard:** dictate short text into any window, read or copy the clipboard.
 
@@ -75,6 +93,13 @@ multi-step tasks and writing. `python bakeoff.py` scores the models you have on 
 ### Plugins (the easy way to add tools)
 Drop a `.py` file into `plugins/` and it loads at start. See [`plugins/README.md`](plugins/README.md)
 and the example `plugins/coin_and_dice.py`. **New plugins are very welcome as pull requests.**
+
+### Screen agent, built on Freefall
+Screen tasks are built on [**Freefall**](https://github.com/walidboulanouar/freefall) by its contributors (MIT), the open-source
+agent that sees the screen, clicks and types. Zoha adds the voice: she reads the plan aloud, waits for your yes and turns every risky
+step into a spoken question. To use it, run `powershell -ExecutionPolicy Bypass -File scripts\install_freefall.ps1` and set
+`FREEFALL_ENABLED=true`. Pictures of your screen go to your AI model, so she asks for permission first; "stop sharing my screen"
+takes it back. Details: [docs/plugins.md](docs/plugins.md).
 
 ### Website / CMS plugin
 Zoha can manage your own website (content, enquiries, email replies, analytics, undo) if the site exposes
@@ -107,7 +132,7 @@ See [`train/README.md`](train/README.md). **No training data is included.** Gene
 
 Everything Zoha learns about you stays in `data/` on your PC: memory, conversation journal, logs and
 browser profile. With a local model nothing leaves your machine. With a cloud model, only the
-conversation goes to that provider. `.env` and `data/` are git-ignored, so never commit them.
+conversation goes to that provider, plus pictures of your screen if you turn on and agree to screen tasks. `.env` and `data/` are git-ignored, so never commit them.
 
 ## Project layout
 

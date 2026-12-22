@@ -16,6 +16,7 @@ soft=True means "best guess" (e.g. an app name): if the tool fails, the LLM gets
 from __future__ import annotations
 
 import re
+import urllib.parse
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
@@ -63,6 +64,10 @@ MISHEARD = [
 ]
 
 
+# "search for Zoha": here her name is what the user wants, not who they're talking to
+ABOUT_HER = re.compile(r"\b(?:for|about|of|called|named|play|google|is)\s+(?:zoha|jarvis)$", I)
+
+
 def normalise(text: str) -> str:
     t = text.strip().replace("’", "'")
     for rx, rep in MISHEARD:
@@ -71,7 +76,8 @@ def normalise(text: str) -> str:
     t = re.sub(r"\s+", " ", t).strip(" .!?,")
     for _ in range(4):
         new = LEAD.sub("", t).strip(" ,")
-        new = TRAIL.sub("", new).strip(" ,.!?")
+        if not ABOUT_HER.search(new):
+            new = TRAIL.sub("", new).strip(" ,.!?")
         if new == t:
             break
         t = new
@@ -526,7 +532,7 @@ def _misc(t: str) -> Optional[Action]:
     if m:
         about = (m.group(1) or m.group(2)).strip()
         about = re.sub(r"^(?:the|my)\s+", "", about)
-        if about and about.lower() not in ("it", "that", "this", "nothing", "everything"):
+        if about and about.lower() not in ("it", "that", "this", "nothing", "everything") and not re.search(r"[.!?]\s", about):
             return Action("forget", {"about": about})
     m = re.fullmatch(r"remember (?:that )?(.+)", t, I)
     if m and len(m.group(1).split()) >= 3:
@@ -707,7 +713,7 @@ def parse(text: str, ctx: Optional[Ctx] = None) -> List[Action]:
         return [Action("find_files", {"query": m.group(1).strip(), "open_first": True})]
     # "start the browser and play X" → the play inherits "browser"
     browser_everywhere = bool(re.search(r"\bbrowser\b", t, I))
-    parts = [p.strip(" ,") for p in re.split(r",?\s+(?:and then|and also|and|then|after that)\s+(?=(?:also |please )?(?:" + VERBS + r")\b)|;\s*|,\s+(?=(?:" + VERBS + r")\b)", t, flags=I) if p.strip(" ,")]
+    parts = [p.strip(" ,") for p in re.split(r",?\s+(?:and then|and also|and|then|after that)\s+(?=(?:also |please )?(?:" + VERBS + r")\b)|;\s*|[,.!]\s+(?=(?:" + VERBS + r")\b)", t, flags=I) if p.strip(" ,")]
     if len(parts) > 1 and all(VERB_START.match(normalise(p)) for p in parts):
         acts = []
         for p in parts:
@@ -716,6 +722,12 @@ def parse(text: str, ctx: Optional[Ctx] = None) -> List[Action]:
             if not a:
                 return []  # one part not understood → let the LLM do the whole thing
             acts.append(a)
+        if len(acts) == 2 and acts[1].tool in ("web_search", "browser_open") and "youtube" in str(
+                acts[0].args.get("target") or acts[0].args.get("site") or "").lower():    # "open YouTube and search for X"
+            q = str(acts[1].args.get("query") or acts[1].args.get("target"))
+            if not re.match(r"https?://", q):
+                url = "https://www.youtube.com/results?search_query=" + urllib.parse.quote_plus(q)
+                return [Action(acts[0].tool, {"target" if acts[0].tool == "browser_open" else "site": url})]
         # "open the browser and play X" → the second action already opens the browser
         # "open the browser / open YouTube … and play X" → playing already opens it
         if len(acts) == 2 and acts[0].tool == "open_app" and str(acts[0].args.get("name", "")).lower() == "spotify" \
